@@ -17,7 +17,7 @@
   比べて、違っていた場合だけ静かに1回だけ読み込み直します（URLは変えません。LINEや
   Messenger等で共有した際に、リンクが長くなったり、表示が崩れたりしないようにするためです）。
 -->
-<script>window.__BNI_BUILD_ID__ = '2026-12-14-01';</script>
+<script>window.__BNI_BUILD_ID__ = '2026-12-14-02';</script>
 <script>
 (function(){
   try{
@@ -1405,18 +1405,28 @@ function formatAnnDate_(s){
   return `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日`;
 }
 
-// お知らせの「関連イベント日付」と同じ日付のスケジュール（Googleカレンダー）の予定を探します。
-// 同じ日に複数の予定がある場合は、その日の最初の予定を返します。
-function findScheduleEventByDate_(date){
-  if(!date) return null;
-  return scheduleEvents.find(ev => ev.date === date) || null;
+// お知らせの「関連イベント日付」（＋任意の「関連イベント時刻」）と一致する
+// スケジュール（Googleカレンダー）の予定を探します。
+// 同じ日に複数の予定がある場合、「関連イベント時刻」が入っていればその時刻で絞り込みます
+// （時刻が指定されているのに一致する予定が無い場合は、誤った予定にジャンプしないよう
+// nullを返します＝クリックできないお知らせとして扱われます）。
+// 時刻の指定が無く、かつ同じ日に複数の予定がある場合は、その日の最初の予定を返します。
+function findScheduleEventForAnnouncement_(a){
+  if(!a.eventDate) return null;
+  const sameDay = scheduleEvents.filter(ev => ev.date === a.eventDate);
+  if(!sameDay.length) return null;
+  if(a.eventTime){
+    return sameDay.find(ev => ev.time === a.eventTime) || null;
+  }
+  return sameDay[0];
 }
 
-// 会員マスターと同じスプレッドシートの「お知らせ」タブ（日付／タイトル／本文／(任意)関連イベント日付）から
-// 表示します。新しい日付のものが先頭、直近5件のみ表示します
+// 会員マスターと同じスプレッドシートの「お知らせ」タブ
+// （日付／タイトル／本文／(任意)関連イベント日付／(任意)関連イベント時刻）から表示します。
+// 新しい日付のものが先頭、直近5件のみ表示します
 // （増えすぎるとホーム画面が長くなるため。それより前のお知らせを消したい場合は、
 // スプレッドシート側でその行を削除するだけでOKです）。
-// 「関連イベント日付」が入っていて、スケジュール側に同じ日付の予定があれば、
+// 「関連イベント日付」が入っていて、スケジュール側に一致する予定があれば、
 // そのお知らせをクリックしたときにその予定の詳細・出欠回答画面へジャンプします。
 function renderAnnouncements(){
   const wrap = document.getElementById('homeAnnouncements');
@@ -1433,7 +1443,7 @@ function renderAnnouncements(){
   }
 
   wrap.innerHTML = list.map(a => {
-    const ev = findScheduleEventByDate_(a.eventDate);
+    const ev = findScheduleEventForAnnouncement_(a);
     return `
     <div class="callout" style="margin-bottom:12px;${ev ? ' cursor:pointer;' : ''}"${ev ? ` data-event-id="${attrSafe_(ev.id)}"` : ''}>
       <div class="badge">📢</div>
@@ -2543,6 +2553,7 @@ function applyMembersFromAPI(payload){
     title: a.title || '',
     body: a.body || '',
     eventDate: a.eventDate || '',
+    eventTime: a.eventTime || '',
   })) : [];
 
   education = Array.isArray(payload.education) ? payload.education.map(ed => ({
