@@ -17,7 +17,7 @@
   比べて、違っていた場合だけ静かに1回だけ読み込み直します（URLは変えません。LINEや
   Messenger等で共有した際に、リンクが長くなったり、表示が崩れたりしないようにするためです）。
 -->
-<script>window.__BNI_BUILD_ID__ = '2026-10-15-01';</script>
+<script>window.__BNI_BUILD_ID__ = '2026-12-14-01';</script>
 <script>
 (function(){
   try{
@@ -636,6 +636,13 @@
         <div class="card" id="docList"></div>
       </section>
 
+      <!-- ---------- ACCOUNTING（会計報告） ---------- -->
+      <section class="view" id="view-accounting">
+        <div class="section-title">会計報告</div>
+        <div class="section-sub">会計担当者が管理するエクセルのピボットテーブルの数値を、会計専用スプレッドシートの「会計報告」タブに貼り付けていただく形で反映しています。</div>
+        <div class="card table-scroll" id="accountingWrap"></div>
+      </section>
+
       <!-- ATTENDANCE（旧: 毎週の定例会出欠デモ）は、Googleカレンダー連携のスケジュール機能に統合されたため削除しました。
            出欠回答は「スケジュール」タブの各イベント詳細から行います。 -->
 
@@ -1112,6 +1119,7 @@ let documents         = []; // 資料室（マスターの「資料室」シー�
 let announcements     = []; // お知らせ（会員マスターと同じスプレッドシートの「お知らせ」タブで管理）
 let education         = []; // エデュケーション（会員マスターと同じスプレッドシートの「エデュケーション」タブで管理）
 let presenterFeedback = []; // プレゼンフィードバック（会員マスターと同じスプレッドシートの「プレゼンフィードバック」タブで管理。サイトからも書き込み）
+let accounting = { headers: [], rows: [], configured: false }; // 会計報告（会計専用スプレッドシートの「会計報告」タブの内容をそのまま表として表示）
 
 // ↓ ここから下は、他タブ（タスク進捗など）のデモ表示用サンプルデータです
 const teamTasks = {
@@ -1227,6 +1235,7 @@ const VIEWS = [
   { id:'feedback',   label:'プレゼンフィードバック', count:()=>presenterFeedback.length },
   { id:'education',  label:'エデュケーション',    count:()=>education.length },
   { id:'docs',       label:'資料室',             count:()=>documents.length },
+  { id:'accounting', label:'会計報告',           count:()=>accounting.rows.length },
   { id:'schedule',   label:'スケジュール',       count:()=>scheduleEvents.length },
   { id:'visitorForm', label:'ビジター登録' },
   { id:'passport',   label:'パスポートプログラム', count:()=>passportProgress.length },
@@ -1396,10 +1405,19 @@ function formatAnnDate_(s){
   return `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日`;
 }
 
-// 会員マスターと同じスプレッドシートの「お知らせ」タブ（日付／タイトル／本文の3列）から
+// お知らせの「関連イベント日付」と同じ日付のスケジュール（Googleカレンダー）の予定を探します。
+// 同じ日に複数の予定がある場合は、その日の最初の予定を返します。
+function findScheduleEventByDate_(date){
+  if(!date) return null;
+  return scheduleEvents.find(ev => ev.date === date) || null;
+}
+
+// 会員マスターと同じスプレッドシートの「お知らせ」タブ（日付／タイトル／本文／(任意)関連イベント日付）から
 // 表示します。新しい日付のものが先頭、直近5件のみ表示します
 // （増えすぎるとホーム画面が長くなるため。それより前のお知らせを消したい場合は、
 // スプレッドシート側でその行を削除するだけでOKです）。
+// 「関連イベント日付」が入っていて、スケジュール側に同じ日付の予定があれば、
+// そのお知らせをクリックしたときにその予定の詳細・出欠回答画面へジャンプします。
 function renderAnnouncements(){
   const wrap = document.getElementById('homeAnnouncements');
   if(!wrap) return;
@@ -1414,16 +1432,25 @@ function renderAnnouncements(){
     return;
   }
 
-  wrap.innerHTML = list.map(a => `
-    <div class="callout" style="margin-bottom:12px;">
+  wrap.innerHTML = list.map(a => {
+    const ev = findScheduleEventByDate_(a.eventDate);
+    return `
+    <div class="callout" style="margin-bottom:12px;${ev ? ' cursor:pointer;' : ''}"${ev ? ` data-event-id="${attrSafe_(ev.id)}"` : ''}>
       <div class="badge">📢</div>
-      <div>
+      <div style="min-width:0;">
         ${a.date ? `<div style="font-size:12px; color:var(--ink-muted); margin-bottom:2px;">${formatAnnDate_(a.date)}</div>` : ''}
         ${a.title ? `<h3>${escapeHtmlKeepBreaks_(a.title)}</h3>` : ''}
         ${a.body ? `<p>${escapeHtmlKeepBreaks_(a.body)}</p>` : ''}
+        ${ev ? `<div style="font-size:12.5px; color:var(--accent); font-weight:700; margin-top:6px;">📅 この予定の詳細・出欠はこちら →</div>` : ''}
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
+
+  // クリックすると、関連する予定のスケジュール詳細・出欠回答画面へ直接ジャンプします。
+  wrap.querySelectorAll('[data-event-id]').forEach(el => {
+    el.onclick = () => openScheduleDetail(el.dataset.eventId);
+  });
 }
 
 function renderHome(){
@@ -2221,6 +2248,52 @@ function renderDocs(){
 }
 
 /* =========================================================
+   RENDER: 会計報告
+   ---------------------------------------------------------
+   会計専用スプレッドシートの「会計報告」タブの内容を、そのまま表として表示します。
+   行・列の数が変わっても追従できるよう、見出し・数値の中身は決め打ちにしていません。
+   ========================================================= */
+function accountingCellHTML_(v, isFirstCol){
+  const alignStyle = isFirstCol ? '' : ' style="text-align:right; font-variant-numeric:tabular-nums;"';
+  if(v === '' || v === null || v === undefined){
+    return isFirstCol ? `<td${alignStyle}></td>` : `<td${alignStyle}><span style="color:var(--ink-soft);">—</span></td>`;
+  }
+  const text = typeof v === 'number' ? v.toLocaleString('ja-JP') : String(v);
+  return `<td${alignStyle}>${text}</td>`;
+}
+
+function renderAccounting(){
+  const wrap = document.getElementById('accountingWrap');
+  if(!wrap) return;
+
+  if(!membersReady){
+    wrap.innerHTML = `<div class="note">読み込み中です…</div>`;
+    return;
+  }
+  if(!accounting.configured){
+    wrap.innerHTML = `<div class="note">会計報告はまだ準備中です（会計専用スプレッドシートの設定が完了すると、ここに表示されます）。</div>`;
+    return;
+  }
+  if(!accounting.rows.length){
+    wrap.innerHTML = `<div class="note">会計報告のデータがまだ入っていません。「会計報告」タブに数値を貼り付けてください。</div>`;
+    return;
+  }
+
+  const theadHTML = accounting.headers.length
+    ? `<thead><tr>${accounting.headers.map((h, i) => `<th${i > 0 ? ' style="text-align:right;"' : ''}>${h || ''}</th>`).join('')}</tr></thead>`
+    : '';
+
+  const tbodyHTML = accounting.rows.map(row => {
+    // 「合計」を含む行は、少し強調して表示します
+    const isTotalRow = row.length && /合計/.test(String(row[0]));
+    const cells = row.map((v, i) => accountingCellHTML_(v, i === 0)).join('');
+    return `<tr${isTotalRow ? ' style="font-weight:700; background:var(--surface-alt);"' : ''}>${cells}</tr>`;
+  }).join('');
+
+  wrap.innerHTML = `<table class="plain">${theadHTML}<tbody>${tbodyHTML}</tbody></table>`;
+}
+
+/* =========================================================
    RENDER: TASKS
    ========================================================= */
 function renderTasks(){
@@ -2469,6 +2542,7 @@ function applyMembersFromAPI(payload){
     date: a.date || '',
     title: a.title || '',
     body: a.body || '',
+    eventDate: a.eventDate || '',
   })) : [];
 
   education = Array.isArray(payload.education) ? payload.education.map(ed => ({
@@ -2494,6 +2568,14 @@ function applyMembersFromAPI(payload){
     future: f.future || '',
     timestamp: f.timestamp || '',
   })) : [];
+
+  accounting = (payload.accounting && typeof payload.accounting === 'object')
+    ? {
+        headers: Array.isArray(payload.accounting.headers) ? payload.accounting.headers : [],
+        rows: Array.isArray(payload.accounting.rows) ? payload.accounting.rows : [],
+        configured: !!payload.accounting.configured,
+      }
+    : { headers: [], rows: [], configured: false };
 
   updateLastUpdatedFoot(payload.updatedAt);
   renderAll();
@@ -2587,6 +2669,7 @@ function renderAll(){
   renderFeedback();
   renderEducation();
   renderDocs();
+  renderAccounting();
   renderSchedule();
   renderPassport();
   renderTasks();
