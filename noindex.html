@@ -17,7 +17,7 @@
   比べて、違っていた場合だけ静かに1回だけ読み込み直します（URLは変えません。LINEや
   Messenger等で共有した際に、リンクが長くなったり、表示が崩れたりしないようにするためです）。
 -->
-<script>window.__BNI_BUILD_ID__ = '2026-12-14-02';</script>
+<script>window.__BNI_BUILD_ID__ = '2026-12-17-01';</script>
 <script>
 (function(){
   try{
@@ -288,6 +288,11 @@
   .radio-group{ display:flex; gap:8px; flex-wrap:wrap; }
   .radio-group label{ display:flex; align-items:center; gap:6px; font-size:13px; font-weight:500; color:var(--ink); border:1px solid var(--border); padding:8px 12px; border-radius:var(--radius-s); cursor:pointer; }
   .radio-group input{ accent-color:var(--accent); }
+  .att-btn{ border:1px solid var(--border); background:var(--surface); color:var(--ink-muted); padding:6px 12px; border-radius:999px; font-size:12.5px; font-weight:700; cursor:pointer; margin:2px 4px 2px 0; }
+  .att-btn.active-good{ background:var(--status-good-soft); border-color:var(--status-good); color:var(--status-good); }
+  .att-btn.active-warn{ background:var(--status-warn-soft); border-color:var(--status-warn); color:var(--status-warn); }
+  .att-btn.active-critical{ background:var(--status-critical-soft); border-color:var(--status-critical); color:var(--status-critical); }
+  .att-remarks{ width:100%; min-width:160px; border:1px solid var(--border); border-radius:var(--radius-s); padding:7px 10px; font-size:12.5px; font-family:inherit; color:var(--ink); background:var(--surface); }
   .toast{ position:fixed; bottom:22px; right:22px; background:var(--ink); color:var(--bg); padding:12px 18px; border-radius:var(--radius-m); font-size:13px; box-shadow:var(--shadow); opacity:0; transform:translateY(8px); transition:.25s; pointer-events:none; z-index:50; }
   .toast.show{ opacity:1; transform:none; }
 
@@ -1203,9 +1208,9 @@ function avatarHTML(id, size){
 }
 function statusTag(status){
   const map = {
-    '完了':'status-good', '準備完了':'status-good', '出席':'status-good',
-    '進行中':'status-warn', '資料準備中':'status-warn', '遅刻':'status-warn', '60分ルール':'status-warn',
-    '未着手':'status-neutral', '未定':'status-critical', '欠席':'status-critical', '未回答':'status-neutral',
+    '完了':'status-good', '準備完了':'status-good', '出席':'status-good', '参加':'status-good',
+    '進行中':'status-warn', '資料準備中':'status-warn', '遅刻':'status-warn', '60分ルール':'status-warn', '調整中':'status-warn',
+    '未着手':'status-neutral', '未定':'status-critical', '欠席':'status-critical', '不参加':'status-critical', '未回答':'status-neutral',
   };
   return `<span class="tag ${map[status]||'status-neutral'}">${status}</span>`;
 }
@@ -1585,10 +1590,6 @@ function openScheduleDetail(eventId){
   document.getElementById('scheduleListWrap').style.display = 'none';
   document.getElementById('scheduleDetailWrap').style.display = '';
 
-  const respondents = attendanceRecords.filter(a => a.eventId === eventId);
-  const memberOptions = members.slice().sort((a,b) => (a.kana||a.name).localeCompare(b.kana||b.name, 'ja'))
-    .map(m => `<option value="${attrSafe_(m.name)}">${m.name}</option>`).join('');
-
   document.getElementById('scheduleDetailBody').innerHTML = `
     <div class="card" style="padding:20px; margin-bottom:16px;">
       <div class="section-title" style="font-size:16px;">${ev.title}</div>
@@ -1596,73 +1597,86 @@ function openScheduleDetail(eventId){
       ${requiresApplicationLink_(ev) ? `<a class="btn primary" style="display:inline-block; margin-top:12px; text-decoration:none;" href="${ev.url}" target="_blank" rel="noopener noreferrer">申し込みページを開く（新しいウィンドウ）</a>` : ''}
     </div>
 
-    <div class="grid cols-2" style="align-items:start;">
-      <div class="card" style="padding:20px;">
-        <div class="section-title" style="font-size:14px;">出欠を回答する</div>
-        <div class="section-sub">すでに回答済みの方が選び直すと、回答を修正できます。</div>
-        <form id="eventAttendanceForm">
-          <div class="form-grid">
-            <div class="field full">
-              <label for="evAttMember">お名前</label>
-              <select id="evAttMember" required onchange="onEventAttMemberChange_('${attrSafe_(eventId)}')">
-                <option value="">選択してください</option>
-                ${memberOptions}
-              </select>
-            </div>
-            <div class="field full">
-              <label>出欠</label>
-              <div class="radio-group">
-                <label><input type="radio" name="evAttStatus" value="出席" checked> 出席</label>
-                <label><input type="radio" name="evAttStatus" value="欠席"> 欠席</label>
-              </div>
-            </div>
-            <div class="field full" id="evAttCurrentNote"></div>
-          </div>
-          <button class="btn primary" type="submit" style="margin-top:14px;">回答を送信</button>
-        </form>
-      </div>
-      <div class="card" style="padding:20px;">
-        <div class="section-title" style="font-size:14px;">回答状況（${respondents.length}名）</div>
-        <div id="eventAttendanceList">${eventAttendanceListHTML_(respondents)}</div>
+    <div class="card" style="padding:20px;">
+      <div class="section-title" style="font-size:14px;">出欠確認</div>
+      <div class="section-sub">ご自分の名前を探して、参加・不参加・調整中のいずれかをタップしてください。あとから選び直すこともできます。備考欄は自由に入力でき、欄の外をクリックすると保存されます。</div>
+      <div class="section-sub" id="attSummary" style="font-weight:700; margin-top:4px;"></div>
+      <div class="table-scroll">
+        <table class="plain"><tbody id="attRows"></tbody></table>
       </div>
     </div>
   `;
 
-  // タイトルや日付に引用符などが含まれていても壊れないよう、
-  // フォームの送信イベントはHTML文字列に埋め込まず、ここで直接バインドします。
-  document.getElementById('eventAttendanceForm').onsubmit = (evt) => submitEventAttendance(evt, eventId);
+  renderAttendanceRoster_(eventId);
 }
 
-// 名前を選ぶと、その人がすでに回答済みかどうかをその場で知らせる（修正のヒント）
-function onEventAttMemberChange_(eventId){
-  const name = document.getElementById('evAttMember').value;
-  const note = document.getElementById('evAttCurrentNote');
-  if(!note) return;
-  const existing = attendanceRecords.find(a => a.eventId === eventId && a.name === name);
-  note.innerHTML = existing ? `<div class="note">現在の回答：${existing.status}（送信し直すと上書きされます）</div>` : '';
+// 出欠ステータスの色分け用クラス名を返します。
+// 以前の「出席／欠席」の回答データも、そのまま「参加／不参加」と同じ色で扱います。
+function attStatusClass_(status){
+  if(status === '参加' || status === '出席') return 'active-good';
+  if(status === '不参加' || status === '欠席') return 'active-critical';
+  if(status === '調整中') return 'active-warn';
+  return '';
 }
 
-function eventAttendanceListHTML_(rows){
-  if(!rows.length) return `<div class="note">まだ回答はありません。</div>`;
-  return `<table class="plain"><tbody>${rows.map(r => `
-    <tr><td>${r.name}</td><td>${statusTag(r.status)}</td></tr>
-  `).join('')}</tbody></table>`;
+// 全メンバーを一覧表示し、それぞれ「参加」「不参加」「調整中」ボタンと備考欄で
+// 回答する、パスポートプログラムの項目一覧と同じパターンの出欠確認です。
+function renderAttendanceRoster_(eventId){
+  const tbody = document.getElementById('attRows');
+  const summary = document.getElementById('attSummary');
+  if(!tbody) return;
+
+  const sortedMembers = members.slice().sort((a,b) => (a.kana||a.name).localeCompare(b.kana||b.name, 'ja'));
+  const recByName = {};
+  attendanceRecords.filter(a => a.eventId === eventId).forEach(r => { recByName[r.name] = r; });
+
+  let good = 0, bad = 0, pending = 0;
+  sortedMembers.forEach(m => {
+    const cls = attStatusClass_(recByName[m.name] ? recByName[m.name].status : '');
+    if(cls === 'active-good') good++;
+    else if(cls === 'active-critical') bad++;
+    else if(cls === 'active-warn') pending++;
+  });
+  summary.textContent = `参加 ${good}名 ／ 不参加 ${bad}名 ／ 調整中 ${pending}名 ／ 未回答 ${sortedMembers.length - good - bad - pending}名`;
+
+  tbody.innerHTML = sortedMembers.map(m => {
+    const rec = recByName[m.name];
+    const cls = attStatusClass_(rec ? rec.status : '');
+    const remarks = rec ? (rec.remarks || '') : '';
+    return `
+      <tr data-name="${attrSafe_(m.name)}">
+        <td style="white-space:nowrap;">${m.name}</td>
+        <td style="white-space:nowrap;">
+          <button type="button" class="btn att-btn ${cls === 'active-good' ? 'active-good' : ''}" data-status="参加">参加</button>
+          <button type="button" class="btn att-btn ${cls === 'active-critical' ? 'active-critical' : ''}" data-status="不参加">不参加</button>
+          <button type="button" class="btn att-btn ${cls === 'active-warn' ? 'active-warn' : ''}" data-status="調整中">調整中</button>
+        </td>
+        <td style="min-width:160px;"><input type="text" class="att-remarks" value="${attrSafe_(remarks)}" placeholder="備考（任意）"></td>
+      </tr>`;
+  }).join('');
+
+  // 名前や備考に引用符などが含まれていても壊れないよう、クリック・保存処理は
+  // HTML文字列に埋め込まず、ここで直接バインドします。
+  tbody.querySelectorAll('tr').forEach(row => {
+    const name = row.dataset.name;
+    const remarksInput = row.querySelector('.att-remarks');
+    row.querySelectorAll('.att-btn').forEach(btn => {
+      btn.onclick = () => setAttendance_(eventId, name, btn.dataset.status, remarksInput.value, false);
+    });
+    const saveRemarks = () => {
+      const rec = attendanceRecords.find(a => a.eventId === eventId && a.name === name);
+      const currentStatus = rec ? rec.status : '';
+      const newRemarks = remarksInput.value;
+      if(rec && (rec.remarks || '') === newRemarks) return; // 変更が無ければ何もしません
+      setAttendance_(eventId, name, currentStatus, newRemarks, true);
+    };
+    remarksInput.addEventListener('blur', saveRemarks);
+    remarksInput.addEventListener('keydown', (e) => { if(e.key === 'Enter'){ e.preventDefault(); remarksInput.blur(); } });
+  });
 }
 
-function closeScheduleDetail(){
-  document.getElementById('scheduleDetailWrap').style.display = 'none';
-  document.getElementById('scheduleListWrap').style.display = '';
-}
-
-function submitEventAttendance(event, eventId){
-  event.preventDefault();
+function setAttendance_(eventId, name, status, remarks, isRemarksOnly){
   const ev = scheduleEvents.find(e => e.id === eventId);
-  const name = document.getElementById('evAttMember').value;
-  const status = document.querySelector('input[name="evAttStatus"]:checked').value;
-  if(!name){ toast('お名前を選択してください'); return false; }
-
-  const btn = event.target.querySelector('button[type="submit"]');
-  if(btn){ btn.disabled = true; btn.textContent = '送信中…'; }
 
   fetch(MEMBER_API_URL, {
     method: 'POST',
@@ -1674,23 +1688,23 @@ function submitEventAttendance(event, eventId){
       eventDate: ev ? ev.date : '',
       eventTitle: ev ? ev.title : '',
       name: name,
-      status: status,
+      status: status || '',
+      remarks: remarks || '',
     }),
   }).then(() => {
     const existing = attendanceRecords.find(a => a.eventId === eventId && a.name === name);
-    if(existing){ existing.status = status; }
-    else{ attendanceRecords.push({ eventId: eventId, eventDate: ev ? ev.date : '', eventTitle: ev ? ev.title : '', name: name, status: status }); }
-    document.getElementById('eventAttendanceList').innerHTML =
-      eventAttendanceListHTML_(attendanceRecords.filter(a => a.eventId === eventId));
-    onEventAttMemberChange_(eventId);
-    toast('回答を送信しました');
-    if(btn){ btn.disabled = false; btn.textContent = '回答を送信'; }
+    if(existing){ existing.status = status || ''; existing.remarks = remarks || ''; }
+    else{ attendanceRecords.push({ eventId: eventId, eventDate: ev ? ev.date : '', eventTitle: ev ? ev.title : '', name: name, status: status || '', remarks: remarks || '' }); }
+    renderAttendanceRoster_(eventId);
+    toast(isRemarksOnly ? '備考を保存しました' : (status + 'で記録しました'));
   }).catch(() => {
     toast('送信に失敗しました。通信環境をご確認のうえ、もう一度お試しください。');
-    if(btn){ btn.disabled = false; btn.textContent = '回答を送信'; }
   });
+}
 
-  return false;
+function closeScheduleDetail(){
+  document.getElementById('scheduleDetailWrap').style.display = 'none';
+  document.getElementById('scheduleListWrap').style.display = '';
 }
 
 /* =========================================================
@@ -2538,6 +2552,7 @@ function applyMembersFromAPI(payload){
     eventTitle: a.eventTitle || '',
     name: a.name || '',
     status: a.status || '',
+    remarks: a.remarks || '',
   })) : [];
 
   documents = Array.isArray(payload.documents) ? payload.documents.map(d => ({
